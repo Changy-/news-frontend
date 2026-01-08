@@ -14,17 +14,16 @@ This product provides a **customized news feed** coupled with an **AI-based spee
 
 ## 📱 Current Status
 
-The current **MVP** is a **web-based applications**. 
+The current **MVP** is a **web-based application**. 
 
 > [!NOTE]
 > We are actively working on an **iOS app**, which will be available in the next stage of development.
 
-## 🛠 Next Stage Features
+## 🔮 Future Plan
 
-- **iOS App**: Bringing the AI News Assistant to mobile.
-- **Customized News Feed URLs**: Ability to add and manage your own news sources.
-- **Enhanced Task Management**: Integrated todos and action items from news articles.
-- **Improved AI Interactions**: More natural and context-aware follow-up conversations.
+1. **Stage 1 - iOS App + Improved AI Interactions**: Bringing the AI News Assistant to mobile devices with enhanced conversational depth and responsiveness.
+2. **Stage 2 - Support Customized News Feed**: Ability to add and manage your own news sources and customized URLs.
+3. **Stage 3 - Enhanced Task Management**: Integrated todos and action items derived from news articles.
 
 ---
 
