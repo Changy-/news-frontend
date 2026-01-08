@@ -12,6 +12,12 @@ This product provides a **customized news feed** coupled with an **AI-based spee
 ![AI Real-time Speech Assistant](public/images/ai_assistant.png)
 *AI Real-time Speech Assistant*
 
+## 🚗 Why I Built This
+
+I have a **1.5-hour commute** driving each way, 5 days a week. During this time, I can't safely read news from my phone, but listening and talking is easy.
+
+I wanted a way to not just hear the news, but to **ask questions and follow up** on specific content. This app was born from that need: it listens to my questions, finds the answers, and speaks them out, making my commute both safe and productive.
+
 ## 📱 Current Status
 
 The current **MVP** is a **web-based application**. 
