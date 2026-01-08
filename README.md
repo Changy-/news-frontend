@@ -4,13 +4,13 @@ A smart, personalized news experience with AI-powered interactions.
 
 ## 🚀 What is this product?
 
-This product provides a **customized news feed** coupled with an **AI-based speech interactive/follow-up assistant**. Users can get summaries of the latest news and engage in voice-interative conversations to dive deeper into stories.
+This product provides a **customized news feed** coupled with an **AI-based speech interactive/follow-up assistant**. Users can get summaries of the latest news and engage in voice-interactive conversations to dive deeper into stories.
 
-````carousel
 ![Customized News Feed](public/images/news_feed.png)
-<!-- slide -->
-![AI Speech Assistant](public/images/ai_assistant.png)
-````
+*Customized News Feed Interface*
+
+![AI Real-time Speech Assistant](public/images/ai_assistant.png)
+*AI Real-time Speech Assistant*
 
 ## 📱 Current Status
 
