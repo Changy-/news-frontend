@@ -20,7 +20,8 @@ I wanted a way to not just hear the news, but to **ask questions and follow up**
 
 ## 📱 Current Status
 
-The current **MVP** is a **web-based application**. 
+The current **MVP** is a **web-based application**, which you can access here:
+🔗 **[Live Demo](https://news-frontend-997996759702.us-west1.run.app/)**
 
 > [!NOTE]
 > We are actively working on an **iOS app**, which will be available in the next stage of development.
