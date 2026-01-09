@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: false,
   output: 'standalone',
   async rewrites() {
+    console.log('--- DEBUG: Runtime BACKEND_URL is:', process.env.BACKEND_URL);
     return [
       {
         source: '/api/:path*',
