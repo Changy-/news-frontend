@@ -1,10 +1,12 @@
 import type { NextConfig } from "next";
 
+console.log('--- NEXT_CONFIG_INIT: BACKEND_URL is:', process.env.BACKEND_URL);
+
 const nextConfig: NextConfig = {
   reactStrictMode: false,
   output: 'standalone',
   async rewrites() {
-    console.log('--- DEBUG: Runtime BACKEND_URL is:', process.env.BACKEND_URL);
+    console.log('--- REWRITE_TRIGGERED: BACKEND_URL is:', process.env.BACKEND_URL);
     return [
       {
         source: '/api/:path*',
