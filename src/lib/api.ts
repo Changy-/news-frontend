@@ -1,4 +1,4 @@
-const API_URL = 'https://news-backend-997996759702.us-west1.run.app/api';
+export const API_URL = 'https://news-backend-997996759702.us-west1.run.app/api';
 
 export interface Article {
     title: string;

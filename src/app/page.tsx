@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, useRef } from 'react';
-import { fetchNews, Article } from '@/lib/api';
+import { fetchNews, Article, API_URL } from '@/lib/api';
 import { Visualizer } from '@/components/Visualizer';
 
 enum ConnectionStatus {
@@ -61,7 +61,7 @@ export default function Home() {
         setIsSpeaking(true);
 
         try {
-            const response = await fetch('/api/speak', {
+            const response = await fetch(`${API_URL}/speak`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ text: `${article.title}. ${article.summary}` })
@@ -108,7 +108,7 @@ export default function Home() {
                     try {
                         setIsSpeaking(true);
                         // Multimodal Voice Chat (One step for lower latency)
-                        const response = await fetch('/api/voice-chat', {
+                        const response = await fetch(`${API_URL}/voice-chat`, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
