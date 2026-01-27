@@ -1,4 +1,7 @@
-export const API_URL = 'https://news-backend-997996759702.us-west1.run.app/api';
+const IS_PROD = process.env.NODE_ENV === 'production';
+export const API_URL = IS_PROD
+    ? 'https://news-backend-997996759702.us-west1.run.app/api'
+    : 'http://localhost:8000/api';
 
 export interface Article {
     title: string;

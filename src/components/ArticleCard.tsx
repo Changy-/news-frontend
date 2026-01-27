@@ -15,12 +15,14 @@ export default function ArticleCard({ article }: ArticleCardProps) {
     const [chatHistory, setChatHistory] = useState<{ role: 'user' | 'assistant'; text: string }[]>([]);
     const [loadingChat, setLoadingChat] = useState(false);
 
-    // Simple TTS
+    // Simple TTS - cancel any existing speech before starting
     const handleTTS = () => {
         if (isPlaying) {
             window.speechSynthesis.cancel();
             setIsPlaying(false);
         } else {
+            // Cancel any existing speech first to ensure only one plays at a time
+            window.speechSynthesis.cancel();
             const utterance = new SpeechSynthesisUtterance(`${article.title}. ${article.summary}`);
             utterance.onend = () => setIsPlaying(false);
             window.speechSynthesis.speak(utterance);
@@ -63,8 +65,8 @@ export default function ArticleCard({ article }: ArticleCardProps) {
                     <button
                         onClick={handleTTS}
                         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${isPlaying
-                                ? 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400'
-                                : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400'
+                            ? 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400'
+                            : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400'
                             }`}
                     >
                         {isPlaying ? <Square size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
@@ -94,8 +96,8 @@ export default function ArticleCard({ article }: ArticleCardProps) {
                         {chatHistory.map((msg, idx) => (
                             <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                                 <div className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${msg.role === 'user'
-                                        ? 'bg-blue-600 text-white'
-                                        : 'bg-white dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700'
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-white dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700'
                                     }`}>
                                     {msg.text}
                                 </div>

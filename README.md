@@ -68,3 +68,18 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 You can start editing the page by modifying `src/app/page.tsx`. The page auto-updates as you edit the file.
 
 ---
+
+## 🛠 Configuration & Environment
+
+The application automatically switches between local and production environments based on how it's started.
+
+### Environment Modes
+
+- **Development Mode**: Run `npm run dev`.
+  - Sets `process.env.NODE_ENV` to `development`.
+  - The `API_URL` points to your local backend at `http://localhost:8000/api`.
+- **Production Mode**: Run `npm run build` followed by `npm run start` (or via Docker).
+  - Sets `process.env.NODE_ENV` to `production`.
+  - The `API_URL` points to the Cloud Run production backend.
+
+This logic is managed in `src/lib/api.ts`.
