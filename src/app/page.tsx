@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { fetchNews, Article, API_URL } from '@/lib/api';
-import { Visualizer } from '@/components/Visualizer';
+import { useRealtimeVoice } from '@/hooks/useRealtimeVoice';
 
 enum ConnectionStatus {
     DISCONNECTED = "Disconnected",
@@ -21,10 +21,59 @@ export default function Home() {
     const [currentArticleIndex, setCurrentArticleIndex] = useState<number>(-1);
     const [voiceStatus, setVoiceStatus] = useState<string>("");
 
-    // Ref for audio element
+    // Ref for audio element (traditional TTS)
     const audioRef = useRef<HTMLAudioElement | null>(null);
-    // Ref to prevent duplicate connection attempts (synchronous check)
     const isConnectingRef = useRef(false);
+
+    // Realtime Voice Hook
+    const {
+        connect: connectRealtime,
+        disconnect: disconnectRealtime,
+        startRecording,
+        stopRecording,
+        sendContext,
+        sendText,
+        status: realtimeStatus,
+        isRecording,
+        isAssistantSpeaking
+    } = useRealtimeVoice({
+        url: API_URL.replace('http', 'ws').replace('https', 'wss') + '/v2/chat',
+        onTranscript: (text) => {
+            console.log("Realtime Transcript:", text);
+            // Command Detection from Gemini Text Response
+            if (text.includes("COMMAND_NEXT")) {
+                console.log("CMD: Next News detected from AI");
+                handleNextStory();
+            } else if (text.includes("COMMAND_STOP")) {
+                console.log("CMD: Stop detected from AI");
+                stopAllAudio();
+                showStatus("Muted");
+            } else {
+                setVoiceStatus(text);
+            }
+        },
+        onError: (err) => {
+            console.error("Realtime Error:", err);
+            showStatus("Error: " + err);
+            setStatus(ConnectionStatus.ERROR);
+        }
+    });
+
+    // Sync Realtime Status to Local Status
+    useEffect(() => {
+        if (realtimeStatus === 'connected') {
+            setStatus(ConnectionStatus.CONNECTED);
+            startRecording(); // Auto-start mic for chat
+        } else if (realtimeStatus === 'connecting') {
+            setStatus(ConnectionStatus.CONNECTING);
+        } else if (realtimeStatus === 'disconnected') {
+            if (status !== ConnectionStatus.DISCONNECTED) {
+                setStatus(ConnectionStatus.DISCONNECTED);
+            }
+        } else if (realtimeStatus === 'error') {
+            setStatus(ConnectionStatus.ERROR);
+        }
+    }, [realtimeStatus, startRecording]);
 
     const showStatus = (msg: string) => {
         setVoiceStatus(msg);
@@ -32,12 +81,10 @@ export default function Home() {
     };
 
     const stopAllAudio = useCallback(() => {
-        // Stop any audio element currently playing
         if (audioRef.current) {
             audioRef.current.pause();
             audioRef.current = null;
         }
-        // Also cancel any browser speech synthesis (used by ArticleCard)
         if (typeof window !== 'undefined' && window.speechSynthesis) {
             window.speechSynthesis.cancel();
         }
@@ -47,70 +94,67 @@ export default function Home() {
 
     const connectToVoiceAssistant = async () => {
         console.log("DEBUG: connectToVoiceAssistant called");
-        console.log("DEBUG: articles.length =", articles.length);
 
-        // Guard: Prevent duplicate connection attempts (use ref for synchronous check)
         if (isConnectingRef.current) {
-            console.log("DEBUG: Already connecting, ignoring duplicate call");
+            console.log("DEBUG: Already connecting, ignoring click");
             return;
         }
         isConnectingRef.current = true;
-
         setStatus(ConnectionStatus.CONNECTING);
 
         try {
-            // Trigger proactive greeting
-            console.log("DEBUG: Calling /speak for greeting...");
+            console.log("DEBUG: calling /speak endpoint");
+            // 1. Proactive Greeting (TTS)
             const response = await fetch(`${API_URL}/speak`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ text: "Hi! I'm your News Assistant. I've fetched the latest stories from TechCrunch. I'll start reading them now." })
             });
 
-            console.log("DEBUG: /speak response status =", response.status);
-
             if (response.ok) {
+                console.log("DEBUG: /speak response OK");
                 const blob = await response.blob();
-                console.log("DEBUG: Got audio blob, size =", blob.size);
                 const url = URL.createObjectURL(blob);
                 const audio = new Audio(url);
                 audioRef.current = audio;
                 setIsSpeaking(true);
-
-                audio.onerror = (e) => {
-                    console.error("DEBUG: Audio playback error", e);
-                };
 
                 audio.onended = () => {
                     console.log("DEBUG: Greeting audio ended");
                     setIsSpeaking(false);
                     URL.revokeObjectURL(url);
 
-                    // Auto-Start: Begin reading first article after greeting
-                    console.log("DEBUG: Starting auto-play timer, articles.length =", articles.length);
-                    setTimeout(() => {
-                        console.log("DEBUG: Auto-play timer fired, articles.length =", articles.length);
-                        if (articles.length > 0) {
-                            console.log("DEBUG: Calling handleListenToStory for article 0");
-                            handleListenToStory(articles[0], 0);
-                        } else {
-                            console.log("DEBUG: No articles available yet");
-                        }
-                    }, 2000);
-                };
+                    // 2. Connect Realtime (Voice Chat) AND Start Reading
+                    console.log("DEBUG: Connecting realtime...");
+                    connectRealtime();
 
-                console.log("DEBUG: Calling audio.play()");
-                audio.play().catch(e => console.error("DEBUG: Play failed", e));
+                    setTimeout(() => {
+                        if (articles.length > 0) {
+                            console.log("DEBUG: Starting first story");
+                            handleListenToStory(articles[0], 0);
+                        }
+                    }, 1000);
+                };
+                audio.play().catch(e => console.error("DEBUG: Audio play failed", e));
             } else {
-                console.error("DEBUG: /speak failed with status", response.status);
+                console.error("DEBUG: /speak response not OK", response.status);
+                // Fallback if TTS fails
+                connectRealtime();
             }
         } catch (e) {
-            console.error("DEBUG: Greeting failed", e);
+            console.error("Greeting failed", e);
+            connectRealtime();
         }
+    };
 
-        setTimeout(() => {
-            setStatus(ConnectionStatus.CONNECTED);
-        }, 800);
+    const handleNextStory = () => {
+        const nextIndex = currentArticleIndex + 1;
+        if (nextIndex < articles.length) {
+            showStatus("Skipping to Next Story...");
+            handleListenToStory(articles[nextIndex], nextIndex);
+        } else {
+            showStatus("End of News reached.");
+        }
     };
 
     const handleListenToStory = async (article: Article, index: number) => {
@@ -127,6 +171,11 @@ export default function Home() {
         setActiveStoryId(storyId);
         setIsSpeaking(true);
 
+        // Send context to Realtime AI (silent update)
+        if (status === ConnectionStatus.CONNECTED) {
+            sendContext(article.original_content);
+        }
+
         try {
             const response = await fetch(`${API_URL}/speak`, {
                 method: 'POST',
@@ -142,36 +191,17 @@ export default function Home() {
             audioRef.current = audio;
 
             audio.onended = () => {
-                setIsSpeaking(false);
-                setActiveStoryId(null);
                 URL.revokeObjectURL(url);
 
-                // Auto-Next: Wait 3 seconds for potential follow-up, then move to next article
-                setTimeout(() => {
-                    const nextIndex = index + 1;
-                    if (nextIndex < articles.length && status === ConnectionStatus.CONNECTED) {
-                        // Small transition announcement - use audioRef to track it
-                        setIsSpeaking(true);
-                        fetch(`${API_URL}/speak`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ text: "Next story." })
-                        }).then(res => res.blob()).then(blob => {
-                            const transUrl = URL.createObjectURL(blob);
-                            const transitionAudio = new Audio(transUrl);
-                            audioRef.current = transitionAudio; // Track it so stopAllAudio can stop it
-                            transitionAudio.onended = () => {
-                                URL.revokeObjectURL(transUrl);
-                                handleListenToStory(articles[nextIndex], nextIndex);
-                            };
-                            transitionAudio.play();
-                        }).catch(err => {
-                            console.error("Transition audio error:", err);
-                            // Still try to play next story on error
-                            handleListenToStory(articles[nextIndex], nextIndex);
-                        });
-                    }
-                }, 3000);
+                // End of Story Logic - Trigger AI Interaction
+                if (status === ConnectionStatus.CONNECTED) {
+                    setIsSpeaking(false);
+                    // Silent prompt to AI to initiate Q&A
+                    sendText("I have finished reading the article. Briefly ask me if I have any questions or if I want to move to the next story.");
+                } else {
+                    // If not voice connected, just stop.
+                    setIsSpeaking(false);
+                }
             };
 
             audio.play();
@@ -182,197 +212,12 @@ export default function Home() {
         }
     };
 
-    // Speech Recognition setup - use refs to avoid stale closures
-    const recognitionRef = useRef<any>(null);
-    const statusRef = useRef(status);
-    const articlesRef = useRef(articles);
-    const currentArticleIndexRef = useRef(currentArticleIndex);
-    const lastSelectedArticleRef = useRef(lastSelectedArticle);
-
-    // Keep refs in sync
-    useEffect(() => {
-        statusRef.current = status;
-    }, [status]);
-
-    useEffect(() => {
-        articlesRef.current = articles;
-    }, [articles]);
-
-    useEffect(() => {
-        currentArticleIndexRef.current = currentArticleIndex;
-    }, [currentArticleIndex]);
-
-    useEffect(() => {
-        lastSelectedArticleRef.current = lastSelectedArticle;
-    }, [lastSelectedArticle]);
-
-    // Initialize recognition once
-    useEffect(() => {
-        if (typeof window === 'undefined' || !(window as any).webkitSpeechRecognition) {
-            console.log("DEBUG: Speech recognition not supported");
-            return;
-        }
-
-        const SpeechRecognition = (window as any).webkitSpeechRecognition;
-        const recognition = new SpeechRecognition();
-        recognitionRef.current = recognition;
-        recognition.continuous = true;
-        recognition.interimResults = false;
-        recognition.lang = 'en-US';
-
-        recognition.onstart = () => {
-            console.log("DEBUG: Recognition started");
-        };
-
-        recognition.onresult = async (event: any) => {
-            const transcript = event.results[event.results.length - 1][0].transcript.toLowerCase();
-            console.log("DEBUG: Heard:", transcript);
-            console.log("DEBUG: Current status:", statusRef.current);
-            console.log("DEBUG: lastSelectedArticle:", lastSelectedArticleRef.current?.title);
-            console.log("DEBUG: currentArticleIndex:", currentArticleIndexRef.current);
-
-            if (statusRef.current !== ConnectionStatus.CONNECTED) {
-                console.log("DEBUG: Not connected, ignoring");
-                return;
-            }
-
-            const arts = articlesRef.current;
-            const idx = currentArticleIndexRef.current;
-
-            // HOT COMMAND DETECTION (No LLM)
-
-            // 1. "Start to read news" or "Begin" or "Yes" (if first time)
-            if (transcript.includes("start") || transcript.includes("begin") || transcript.includes("read news") ||
-                ((transcript.includes("yes") || transcript.includes("sure") || transcript.includes("yeah") || transcript.includes("ok")) && idx === -1)) {
-                console.log("CMD: Start News");
-                showStatus("Starting News Feed...");
-                if (arts.length > 0) {
-                    handleListenToStory(arts[0], 0);
-                    return;
-                }
-            }
-
-            // 2. "Next news" or "Skip"
-            if (transcript.includes("next") || transcript.includes("skip") || transcript.includes("another")) {
-                console.log("CMD: Next News, currentIndex:", idx);
-                const nextIndex = idx + 1;
-                if (nextIndex < arts.length) {
-                    showStatus("Skipping to Next Story...");
-                    handleListenToStory(arts[nextIndex], nextIndex);
-                    return;
-                } else {
-                    showStatus("End of News reached.");
-                    console.log("End of news reached");
-                }
-            }
-
-            // 3. "Stop" or "Mute"
-            if (transcript.includes("stop") || transcript.includes("mute") || transcript.includes("shut up") || transcript.includes("quiet")) {
-                console.log("CMD: Stop");
-                showStatus("Assistant Muted.");
-                stopAllAudio();
-                return;
-            }
-
-            // FALLBACK: LLM Chat for follow-up questions
-            const article = lastSelectedArticleRef.current;
-            if (article) {
-                console.log("DEBUG: Sending to LLM for follow-up");
-                // BARGE-IN: Stop current speech immediately when user starts talking
-                stopAllAudio();
-
-                try {
-                    setIsSpeaking(true);
-                    const response = await fetch(`${API_URL}/voice-chat`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            content: article.original_content,
-                            query: transcript
-                        })
-                    });
-
-                    if (!response.ok) throw new Error('Voice chat failed');
-
-                    const blob = await response.blob();
-                    const url = URL.createObjectURL(blob);
-                    const audio = new Audio(url);
-                    audioRef.current = audio;
-                    audio.onended = () => {
-                        setIsSpeaking(false);
-                        URL.revokeObjectURL(url);
-                    };
-                    audio.play();
-                } catch (err) {
-                    console.error("Chat error:", err);
-                    setIsSpeaking(false);
-                }
-            } else {
-                console.log("DEBUG: No article selected, ignoring voice input");
-            }
-        };
-
-        recognition.onerror = (event: any) => {
-            console.error("Speech recognition error:", event.error);
-            if (event.error === 'not-allowed') {
-                setStatus(ConnectionStatus.ERROR);
-            }
-            // Try to restart on other errors
-            if (event.error === 'no-speech' || event.error === 'audio-capture') {
-                console.log("DEBUG: Restarting after error...");
-                setTimeout(() => {
-                    if (statusRef.current === ConnectionStatus.CONNECTED) {
-                        try { recognition.start(); } catch (e) { }
-                    }
-                }, 1000);
-            }
-        };
-
-        recognition.onend = () => {
-            console.log("DEBUG: Recognition ended, status:", statusRef.current);
-            if (statusRef.current === ConnectionStatus.CONNECTED) {
-                console.log("DEBUG: Restarting recognition...");
-                setTimeout(() => {
-                    try {
-                        recognition.start();
-                    } catch (e) {
-                        console.log("DEBUG: Failed to restart recognition:", e);
-                    }
-                }, 100);
-            }
-        };
-
-        return () => {
-            console.log("DEBUG: Stopping recognition on cleanup");
-            recognition.stop();
-        };
-    }, []); // Only run once on mount
-
-    // Start/stop recognition based on connection status
-    useEffect(() => {
-        const recognition = recognitionRef.current;
-        if (!recognition) return;
-
-        if (status === ConnectionStatus.CONNECTED) {
-            console.log("DEBUG: Status changed to CONNECTED, starting recognition");
-            try {
-                recognition.start();
-            } catch (e) {
-                console.log("DEBUG: Recognition already started or failed:", e);
-            }
-        } else {
-            console.log("DEBUG: Status changed to", status, ", stopping recognition");
-            try {
-                recognition.stop();
-            } catch (e) { }
-        }
-    }, [status]);
-
     const toggleConnection = () => {
         if (status === ConnectionStatus.CONNECTED || status === ConnectionStatus.CONNECTING) {
-            isConnectingRef.current = false; // Reset so user can reconnect later
-            setStatus(ConnectionStatus.DISCONNECTED);
+            disconnectRealtime();
             stopAllAudio();
+            isConnectingRef.current = false;
+            setStatus(ConnectionStatus.DISCONNECTED);
         } else {
             connectToVoiceAssistant();
         }
@@ -390,11 +235,11 @@ export default function Home() {
             }
         };
         init();
-
         return () => {
             stopAllAudio();
+            disconnectRealtime();
         }
-    }, [stopAllAudio]);
+    }, [stopAllAudio, disconnectRealtime]);
 
     return (
         <div className="min-h-screen pb-24 text-slate-200">
@@ -438,7 +283,7 @@ export default function Home() {
                             </div>
 
                             <button
-                                onClick={connectToVoiceAssistant}
+                                onClick={toggleConnection}
                                 className="group relative mx-auto px-12 py-6 bg-sky-500 hover:bg-sky-400 text-white rounded-2xl text-xl font-black uppercase tracking-wider shadow-[0_20px_60px_rgba(56,189,248,0.4)] hover:shadow-[0_30px_80px_rgba(56,189,248,0.6)] transition-all duration-300 transform hover:scale-105 active:scale-95"
                             >
                                 <span className="flex items-center gap-4">
@@ -467,7 +312,7 @@ export default function Home() {
                         <div className="bg-slate-900/95 backdrop-blur-xl border border-slate-700/50 rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.5)] px-6 py-4 flex items-center gap-5">
                             {/* Microphone Icon with Glow */}
                             <div className="relative">
-                                <div className={`absolute -inset-2 bg-sky-500/30 rounded-full blur-lg transition-opacity ${isSpeaking ? 'opacity-100 animate-pulse' : 'opacity-50'}`}></div>
+                                <div className={`absolute -inset-2 bg-sky-500/30 rounded-full blur-lg transition-opacity ${isSpeaking || isRecording ? 'opacity-100 animate-pulse' : 'opacity-50'}`}></div>
                                 <div className="relative w-12 h-12 bg-sky-600 rounded-xl flex items-center justify-center">
                                     <svg className="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 20 20">
                                         <path d="M7 4a3 3 0 016 0v4a3 3 0 11-6 0V4z" />
@@ -480,9 +325,9 @@ export default function Home() {
                             <div className="flex-1 min-w-[200px]">
                                 <h3 className="text-white font-bold text-sm uppercase tracking-wide">Voice Assistant</h3>
                                 <p className="text-slate-400 text-sm">
-                                    {isSpeaking
-                                        ? `Playing: ${articles[currentArticleIndex]?.title?.slice(0, 40)}...`
-                                        : voiceStatus || "Click a card to hear it read aloud"
+                                    {isSpeaking || isAssistantSpeaking
+                                        ? `Playing: ${articles[currentArticleIndex]?.title?.slice(0, 40) || "AI Response"}...`
+                                        : voiceStatus || "Listening..."
                                     }
                                 </p>
                             </div>
@@ -505,11 +350,7 @@ export default function Home() {
                                 </button>
                                 {/* Exit Button */}
                                 <button
-                                    onClick={() => {
-                                        stopAllAudio();
-                                        isConnectingRef.current = false; // Reset so user can reconnect later
-                                        setStatus(ConnectionStatus.DISCONNECTED);
-                                    }}
+                                    onClick={toggleConnection}
                                     className="p-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 transition-colors text-red-400 hover:text-red-300"
                                     title="Exit Voice Mode"
                                 >
