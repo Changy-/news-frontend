@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { fetchNews, Article, API_URL } from '@/lib/api';
 import { useRealtimeVoice } from '@/hooks/useRealtimeVoice';
+import ArticleGrid from '@/components/ArticleGrid';
 
 enum ConnectionStatus {
     DISCONNECTED = "Disconnected",
@@ -20,10 +21,12 @@ export default function Home() {
     const [lastSelectedArticle, setLastSelectedArticle] = useState<Article | null>(null);
     const [currentArticleIndex, setCurrentArticleIndex] = useState<number>(-1);
     const [voiceStatus, setVoiceStatus] = useState<string>("");
+    const [v2Enabled, setV2Enabled] = useState(false); // Default to disconnected for testing
 
     // Ref for audio element (traditional TTS)
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const isConnectingRef = useRef(false);
+    const isAssistantSpeakingRef = useRef(false);
 
     // Realtime Voice Hook
     const {
@@ -38,18 +41,28 @@ export default function Home() {
         isAssistantSpeaking
     } = useRealtimeVoice({
         url: API_URL.replace('http', 'ws').replace('https', 'wss') + '/v2/chat',
+        apiKey: process.env.NEXT_PUBLIC_GEMINI_API_KEY || '', // Use env variable
         onTranscript: (text) => {
-            console.log("Realtime Transcript:", text);
-            // Command Detection from Gemini Text Response
+            // Throttle UI updates to prevent main thread blocking (which causes audio stutter)
+            if (!text) return;
+
+            // Command Detection from Gemini Text Response (Immediate)
             if (text.includes("COMMAND_NEXT")) {
                 console.log("CMD: Next News detected from AI");
                 handleNextStory();
+                return;
             } else if (text.includes("COMMAND_STOP")) {
                 console.log("CMD: Stop detected from AI");
                 stopAllAudio();
                 showStatus("Muted");
-            } else {
-                setVoiceStatus(text);
+                return;
+            }
+
+            // Valid text for UI
+            // OPTIMIZATION: User requested not to show transcript.
+            // We fully skip setVoiceStatus for transcripts to ensure zero rendering latency.
+            if (text) {
+                // No-op for UI
             }
         },
         onError: (err) => {
@@ -59,11 +72,25 @@ export default function Home() {
         }
     });
 
+    // Sync Ref for callback optimization
+    useEffect(() => {
+        isAssistantSpeakingRef.current = isAssistantSpeaking;
+    }, [isAssistantSpeaking]);
+
     // Sync Realtime Status to Local Status
     useEffect(() => {
         if (realtimeStatus === 'connected') {
             setStatus(ConnectionStatus.CONNECTED);
             startRecording(); // Auto-start mic for chat
+
+            // If this was a fresh connection, let's also start reading the first story after a delay
+            if (isConnectingRef.current && articles.length > 0) {
+                console.log("DEBUG: V2 Connected - scheduling first story start");
+                setTimeout(() => {
+                    handleListenToStory(articles[0], 0);
+                    isConnectingRef.current = false; // Reset connection lock
+                }, 3000); // Give time for AI greeting to play
+            }
         } else if (realtimeStatus === 'connecting') {
             setStatus(ConnectionStatus.CONNECTING);
         } else if (realtimeStatus === 'disconnected') {
@@ -74,6 +101,17 @@ export default function Home() {
             setStatus(ConnectionStatus.ERROR);
         }
     }, [realtimeStatus, startRecording]);
+
+    // Manage Realtime Connection based on v2Enabled toggle
+    useEffect(() => {
+        if (v2Enabled && (realtimeStatus === 'disconnected' || realtimeStatus === 'error')) {
+            console.log("DEBUG: V2 Toggle ON - Connecting...");
+            connectRealtime();
+        } else if (!v2Enabled && (realtimeStatus === 'connected' || realtimeStatus === 'connecting')) {
+            console.log("DEBUG: V2 Toggle OFF - Disconnecting...");
+            disconnectRealtime();
+        }
+    }, [v2Enabled, realtimeStatus, connectRealtime, disconnectRealtime]);
 
     const showStatus = (msg: string) => {
         setVoiceStatus(msg);
@@ -103,7 +141,7 @@ export default function Home() {
         setStatus(ConnectionStatus.CONNECTING);
 
         try {
-            console.log("DEBUG: calling /speak endpoint");
+            console.log("DEBUG: calling /speak endpoint (V1)");
             // 1. Proactive Greeting (TTS)
             const response = await fetch(`${API_URL}/speak`, {
                 method: 'POST',
@@ -124,10 +162,6 @@ export default function Home() {
                     setIsSpeaking(false);
                     URL.revokeObjectURL(url);
 
-                    // 2. Connect Realtime (Voice Chat) AND Start Reading
-                    console.log("DEBUG: Connecting realtime...");
-                    connectRealtime();
-
                     setTimeout(() => {
                         if (articles.length > 0) {
                             console.log("DEBUG: Starting first story");
@@ -136,14 +170,9 @@ export default function Home() {
                     }, 1000);
                 };
                 audio.play().catch(e => console.error("DEBUG: Audio play failed", e));
-            } else {
-                console.error("DEBUG: /speak response not OK", response.status);
-                // Fallback if TTS fails
-                connectRealtime();
             }
         } catch (e) {
             console.error("Greeting failed", e);
-            connectRealtime();
         }
     };
 
@@ -172,7 +201,7 @@ export default function Home() {
         setIsSpeaking(true);
 
         // Send context to Realtime AI (silent update)
-        if (status === ConnectionStatus.CONNECTED) {
+        if (v2Enabled && status === ConnectionStatus.CONNECTED) {
             sendContext(article.original_content);
         }
 
@@ -194,7 +223,7 @@ export default function Home() {
                 URL.revokeObjectURL(url);
 
                 // End of Story Logic - Trigger AI Interaction
-                if (status === ConnectionStatus.CONNECTED) {
+                if (v2Enabled && status === ConnectionStatus.CONNECTED) {
                     setIsSpeaking(false);
                     // Silent prompt to AI to initiate Q&A
                     sendText("I have finished reading the article. Briefly ask me if I have any questions or if I want to move to the next story.");
@@ -253,6 +282,18 @@ export default function Home() {
                 </div>
 
                 <div className="flex items-center gap-4">
+                    {/* V2 Toggle (Temporary for testing) */}
+                    <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800/50 rounded-full border border-white/5">
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Connect V2</span>
+                        <button
+                            onClick={() => setV2Enabled(!v2Enabled)}
+                            className={`w-8 h-4 rounded-full relative transition-all duration-300 ${v2Enabled ? 'bg-sky-500 shadow-[0_0_10px_rgba(56,189,248,0.4)]' : 'bg-slate-700'}`}
+                            title={v2Enabled ? "V2 Chat Enabled" : "V2 Chat Disabled"}
+                        >
+                            <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all duration-300 ${v2Enabled ? 'left-4.5 translate-x-0' : 'left-0.5'}`} style={{ left: v2Enabled ? '1.125rem' : '0.125rem' }}></div>
+                        </button>
+                    </div>
+
                     <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${status === ConnectionStatus.CONNECTED ? 'bg-green-500/10 text-green-400 border border-green-500/20' :
                         status === ConnectionStatus.CONNECTING ? 'bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 animate-pulse' :
                             'bg-slate-800 text-slate-400 border border-slate-700'
@@ -378,69 +419,13 @@ export default function Home() {
                         <p className="text-slate-400 text-lg max-w-2xl">Fresh news from TechCrunch. Click any story to hear the summary and discuss it with AI.</p>
                     </div>
 
-                    {loading ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {[...Array(6)].map((_, i) => (
-                                <div key={i} className="glass rounded-3xl h-72 animate-pulse p-6">
-                                    <div className="h-4 bg-slate-700 rounded w-1/4 mb-4"></div>
-                                    <div className="h-8 bg-slate-700 rounded w-3/4 mb-6"></div>
-                                    <div className="h-4 bg-slate-700 rounded w-full mb-2"></div>
-                                    <div className="h-4 bg-slate-700 rounded w-2/3"></div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {articles.map((item, index) => {
-                                const storyId = `story-${index}`;
-                                return (
-                                    <button
-                                        key={index}
-                                        className={`group glass p-7 rounded-3xl news-card-hover transition-all text-left relative overflow-hidden flex flex-col h-full border-2 ${activeStoryId === storyId
-                                            ? 'border-sky-500 bg-sky-500/5 ring-4 ring-sky-500/10'
-                                            : 'border-white/5 hover:border-sky-500/30'
-                                            }`}
-                                        onClick={() => handleListenToStory(item, index)}
-                                    >
-                                        <div className="flex justify-between items-center mb-5">
-                                            <span className="text-[10px] font-black uppercase tracking-widest text-sky-400 bg-sky-400/10 px-2.5 py-1 rounded-lg">TechCrunch</span>
-                                            {activeStoryId === storyId && isSpeaking && (
-                                                <div className="flex gap-0.5">
-                                                    <div className="w-1 h-3 bg-sky-400 animate-bounce"></div>
-                                                    <div className="w-1 h-4 bg-sky-400 animate-bounce [animation-delay:-0.2s]"></div>
-                                                    <div className="w-1 h-2 bg-sky-400 animate-bounce [animation-delay:-0.4s]"></div>
-                                                </div>
-                                            )}
-                                        </div>
-                                        <h3 className={`text-xl font-bold mb-4 leading-tight transition-colors ${activeStoryId === storyId ? 'text-sky-300' : 'text-white group-hover:text-sky-200'}`}>
-                                            {item.title}
-                                        </h3>
-                                        <p className="text-slate-400 text-sm line-clamp-4 leading-relaxed flex-grow">
-                                            {item.summary}
-                                        </p>
-
-                                        <div className="mt-6 pt-6 border-t border-white/5 flex items-center justify-between">
-                                            <div className={`flex items-center gap-2 text-sm font-bold ${activeStoryId === storyId ? 'text-sky-400' : 'text-slate-500 group-hover:text-sky-400'}`}>
-                                                <div className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${activeStoryId === storyId ? 'bg-sky-500 text-white shadow-lg shadow-sky-500/20' : 'bg-slate-800'}`}>
-                                                    <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" /></svg>
-                                                </div>
-                                                {activeStoryId === storyId && isSpeaking ? 'Speaking...' : 'Listen Summary'}
-                                            </div>
-                                            <a
-                                                href={item.link}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="p-2 rounded-lg hover:bg-white/10 transition-colors"
-                                                onClick={(e) => e.stopPropagation()}
-                                            >
-                                                <svg className="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
-                                            </a>
-                                        </div>
-                                    </button>
-                                )
-                            })}
-                        </div>
-                    )}
+                    <ArticleGrid
+                        articles={articles}
+                        activeStoryId={activeStoryId}
+                        isSpeaking={isSpeaking}
+                        loading={loading}
+                        onPlayStory={handleListenToStory}
+                    />
                 </div>
             </main>
 
